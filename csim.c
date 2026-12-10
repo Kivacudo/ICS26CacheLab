@@ -49,7 +49,30 @@ static void usage(const char *prog)
 }
 
 /*
- * TODO: Simulate one data access at addr.
+ * set_index - Set that addr falls in, i.e. the s bits above the b offset
+ *     bits. s == 0 puts every address in set 0, and b == 64 (which forces
+ *     s == 0) would shift by the full word width, so both are special-cased.
+ */
+static size_t set_index(uint64_t addr)
+{
+    if (s == 0 || b >= 64)
+        return 0;
+    return (size_t)((addr >> b) & (((uint64_t)1 << s) - 1));
+}
+
+/*
+ * tag_of - The bits of addr above the set index. When s + b == 64 no tag
+ *     bits are left, so every address has tag 0.
+ */
+static uint64_t tag_of(uint64_t addr)
+{
+    if (s + b >= 64)
+        return 0;
+    return addr >> (s + b);
+}
+
+/*
+ * access_cache - Simulate one data access at addr.
  * Extract the set index and tag, then update the cache state and counters
  * for a hit, a miss, or a miss with an LRU eviction. An eviction also counts
  * as a miss. Handle s == 0 and s + b == 64 without shifting by 64 bits.
@@ -58,8 +81,45 @@ static void usage(const char *prog)
  */
 static void access_cache(uint64_t addr)
 {
-    (void)addr;
-    (void)tick;
+    size_t set = set_index(addr);
+    uint64_t tag = tag_of(addr);
+    line_t *lines = cache + set * (size_t)E;
+    int i, victim;
+
+    /* A line with a matching tag is a hit; refresh it and then stop. */
+    for (i = 0; i < E; i++) {
+        if (lines[i].valid && lines[i].tag == tag) {
+            hits++;
+            lines[i].last_used = ++tick;
+            if (verbose)
+                fputs(" hit", stdout);
+            return;
+        }
+    }
+
+    /* Not present, so this is a miss. First try an invalid line. */
+    misses++;
+    for (i = 0; i < E; i++) {
+        if (!lines[i].valid) {
+            lines[i].valid = 1;
+            lines[i].tag = tag;
+            lines[i].last_used = ++tick;
+            if (verbose)
+                fputs(" miss", stdout);
+            return;
+        }
+    }
+
+    /* The set is full: evict the least recently used line. */
+    victim = 0;
+    for (i = 1; i < E; i++)
+        if (lines[i].last_used < lines[victim].last_used)
+            victim = i;
+    lines[victim].tag = tag;
+    lines[victim].last_used = ++tick;
+    evictions++;
+    if (verbose)
+        fputs(" miss eviction", stdout);
 }
 
 /* replay - run every data access in the trace through the cache */

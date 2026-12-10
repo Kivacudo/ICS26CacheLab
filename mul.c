@@ -22,6 +22,99 @@ int is_mul(int M, int N, int A[N][M], int B[M][N], int C[N][N]);
 char mul_submit_desc[] = "Multiply submission";
 void mul_submit(int M, int N, int A[N][M], int B[M][N], int C[N][N])
 {
+    int ii, jj, k;
+    int b0, b1, b2, b3;
+    int s0, s1, s2, s3, t0, t1, t2, t3, u0, u1, u2, u3;
+
+    /*
+     * Fallback for shapes the tiled path does not cover. It reuses s0 as the
+     * dot-product accumulator and the loop counters as row/column indices.
+     */
+    if (M % 4 != 0 || N % 3 == 1 || N < 2) {
+        for (ii = 0; ii < N; ii++)
+            for (jj = 0; jj < N; jj++) {
+                s0 = 0;
+                for (k = 0; k < M; k++)
+                    s0 += A[ii][k] * B[k][jj];
+                C[ii][jj] = s0;
+            }
+        return;
+    }
+
+    /*
+     * C is held in registers, so it never competes with A and B for cache
+     * lines; only B can be a problem, because a column of B spreads over
+     * just eight sets in this cache. Three rows of C per tile divide B's
+     * cost by three, and the four values of B[k][jj..jj+3] are hoisted into
+     * registers so that B is touched once per k instead of once per k and
+     * row. That is 16 ints in all.
+     */
+    for (ii = 0; ii + 2 < N; ii += 3)
+        for (jj = 0; jj + 3 < M; jj += 4) {
+            s0 = s1 = s2 = s3 = 0;
+            t0 = t1 = t2 = t3 = 0;
+            u0 = u1 = u2 = u3 = 0;
+            for (k = 0; k < M; k++) {
+                b0 = B[k][jj + 0];
+                b1 = B[k][jj + 1];
+                b2 = B[k][jj + 2];
+                b3 = B[k][jj + 3];
+                s0 += A[ii][k] * b0;
+                s1 += A[ii][k] * b1;
+                s2 += A[ii][k] * b2;
+                s3 += A[ii][k] * b3;
+                t0 += A[ii + 1][k] * b0;
+                t1 += A[ii + 1][k] * b1;
+                t2 += A[ii + 1][k] * b2;
+                t3 += A[ii + 1][k] * b3;
+                u0 += A[ii + 2][k] * b0;
+                u1 += A[ii + 2][k] * b1;
+                u2 += A[ii + 2][k] * b2;
+                u3 += A[ii + 2][k] * b3;
+            }
+            C[ii][jj + 0] = s0;
+            C[ii][jj + 1] = s1;
+            C[ii][jj + 2] = s2;
+            C[ii][jj + 3] = s3;
+            C[ii + 1][jj + 0] = t0;
+            C[ii + 1][jj + 1] = t1;
+            C[ii + 1][jj + 2] = t2;
+            C[ii + 1][jj + 3] = t3;
+            C[ii + 2][jj + 0] = u0;
+            C[ii + 2][jj + 1] = u1;
+            C[ii + 2][jj + 2] = u2;
+            C[ii + 2][jj + 3] = u3;
+        }
+
+    /* N % 3 == 2 leaves exactly two rows, handled as one two-row tile. */
+    if (ii < N) {
+        for (jj = 0; jj + 3 < M; jj += 4) {
+            s0 = s1 = s2 = s3 = 0;
+            t0 = t1 = t2 = t3 = 0;
+            for (k = 0; k < M; k++) {
+                b0 = B[k][jj + 0];
+                b1 = B[k][jj + 1];
+                b2 = B[k][jj + 2];
+                b3 = B[k][jj + 3];
+                s0 += A[ii][k] * b0;
+                s1 += A[ii][k] * b1;
+                s2 += A[ii][k] * b2;
+                s3 += A[ii][k] * b3;
+                t0 += A[ii + 1][k] * b0;
+                t1 += A[ii + 1][k] * b1;
+                t2 += A[ii + 1][k] * b2;
+                t3 += A[ii + 1][k] * b3;
+            }
+            C[ii][jj + 0] = s0;
+            C[ii][jj + 1] = s1;
+            C[ii][jj + 2] = s2;
+            C[ii][jj + 3] = s3;
+            C[ii + 1][jj + 0] = t0;
+            C[ii + 1][jj + 1] = t1;
+            C[ii + 1][jj + 2] = t2;
+            C[ii + 1][jj + 3] = t3;
+        }
+    }
 }
 
 /*
